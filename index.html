@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elevator Quote Builder</title>
+<style>
+:root { color: #202b3d; background: #f0f2f7; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1080px; margin: auto; padding: 46px 24px 64px; }
+h1 { font-size: clamp(2rem, 5vw, 3.15rem); margin: 0 0 8px; letter-spacing: -.05em; }
+h2 { font-size: 1.18rem; margin: 0 0 13px; }
+p { margin: 0; color: #526075; }
+.grid { display: grid; grid-template-columns: 1.05fr 1fr; align-items: start; gap: 16px; margin-top: 25px; }
+.panel { background: #fff; border: 1px solid #dce1ed; border-radius: 12px; padding: 22px; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.inputs label { display: grid; gap: 5px; font-size: .87rem; font-weight: 650; }
+.inputs label:first-child, .inputs label:nth-child(2) { grid-column: 1 / -1; }
+select, input:not([type=checkbox]) { width: 100%; padding: 8px 10px; border: 1px solid #a9b4c8; border-radius: 6px; color: inherit; background: #fff; }
+input, select, button { font: inherit; }
+legend { color: #526075; font-size: .87rem; font-weight: 650; margin: 17px 0 8px; }
+.check { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: .89rem; }
+.check input { accent-color: #374ca3; }
+.actions { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 17px; }
+button { border: 1px solid #4155a6; border-radius: 7px; color: #fff; background: #374ca3; font-weight: 650; padding: 8px 13px; cursor: pointer; }
+button.secondary { color: #344895; background: #f4f6ff; }
+button:disabled { opacity: .45; cursor: auto; }
+#message { min-height: 1.3em; font-size: .87rem; margin-top: 10px; }
+#message.error { color: #a52a27; }
+.total { display: flex; justify-content: space-between; gap: 8px; align-items: end; padding: 15px; background: #eef1fc; border-radius: 7px; }
+.total strong { font-size: 1.55rem; color: #2a3b87; font-variant-numeric: tabular-nums; }
+.breakdown { display: grid; grid-template-columns: 1fr max-content; column-gap: 13px; margin-bottom: 0; font-size: .89rem; }
+.breakdown dt, .breakdown dd { margin: 0; padding: 10px 0; border-bottom: 1px solid #e3e7f0; }
+.breakdown dd { text-align: right; font-variant-numeric: tabular-nums; }
+.hint { margin-top: 12px; font-size: .86rem; }
+.history { margin-top: 16px; }
+#history { display: grid; gap: 8px; }
+#history button { display: flex; justify-content: space-between; gap: 14px; text-align: left; }
+@media (max-width: 740px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Elevator Quote Builder</h1>
+  <p>Configure an elevator, review the estimate, and save it for later.</p>
+</header>
+<div class="grid">
+<section class="panel" aria-labelledby="requirements">
+  <h2 id="requirements">Project requirements</h2>
+  <form id="form">
+    <fieldset id="controls" disabled>
+      <div class="inputs">
+        <label>Customer <input id="customer" maxlength="80" value="Demo Towers" required></label>
+        <label>Elevator type <select id="model" required></select></label>
+        <label>Stops <input id="stops" type="number" value="6" step="1" required></label>
+        <label>Capacity <select id="capacity" required></select></label>
+      </div>
+      <fieldset id="extras"><legend>Add-ons</legend></fieldset>
+      <div class="actions">
+        <button id="preview" type="submit">Preview quote</button>
+        <button id="save" type="button" class="secondary" disabled>Save quote</button>
+      </div>
+    </fieldset>
+    <p id="message" role="status"></p>
+  </form>
+</section>
+<section class="panel" aria-labelledby="estimate">
+  <h2 id="estimate">Quote preview</h2>
+  <div class="total"><span>Estimated total</span><strong id="total">—</strong></div>
+  <dl class="breakdown" id="items"></dl>
+  <p class="hint" id="quote-details">Generate a preview to see the breakdown.</p>
+  <p class="hint">Demo prices in INR. Taxes and site-specific costs excluded.</p>
+</section>
+</div>
+<section class="panel history" aria-labelledby="saved">
+  <h2 id="saved">Saved quotes</h2>
+  <div id="history"><p>No quotes saved yet.</p></div>
+</section>
+</main>
+<script>
+const get = (id) => document.getElementById(id);
+const money = new Intl.NumberFormat("en-IN", {
+  style: "currency", currency: "INR", maximumFractionDigits: 0,
+});
+const form = get("form");
+const controls = get("controls");
+const model = get("model");
+const capacity = get("capacity");
+let catalog;
+let canSave = false;
+
+function message(text, error = false) {
+  const element = get("message");
+  element.textContent = text;
+  element.className = error ? "error" : "";
+}
+
+async function request(path, input) {
+  const response = await fetch(path, input === undefined ? undefined : {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(input),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "Request failed.");
+  return payload;
+}
+
+function capacityOptions() {
+  capacity.replaceChildren();
+  for (const value of catalog.models[model.value].capacities) {
+    capacity.add(new Option(value + " kg", value));
+  }
+}
+
+function formValues() {
+  return {
+    customer: get("customer").value,
+    model: model.value,
+    stops: get("stops").valueAsNumber,
+    capacity_kg: Number(capacity.value),
+    options: Array.from(get("extras").querySelectorAll("input:checked"), (input) => input.value),
+  };
+}
+
+function showQuote(quote) {
+  get("estimate").textContent = quote.id ? "Saved quote #" + quote.id : "Quote preview";
+  get("total").textContent = money.format(quote.total);
+  get("quote-details").textContent = [
+    quote.customer, quote.model_label, quote.stops + " stops", quote.capacity_kg + " kg",
+  ].join(" · ");
+  const items = get("items");
+  items.replaceChildren();
+  for (const item of quote.items) {
+    const label = document.createElement("dt");
+    const amount = document.createElement("dd");
+    label.textContent = item.label;
+    amount.textContent = money.format(item.amount);
+    items.append(label, amount);
+  }
+}
+
+function invalidatePreview() {
+  canSave = false;
+  get("save").disabled = true;
+  get("estimate").textContent = "Quote preview";
+  get("total").textContent = "—";
+  get("items").replaceChildren();
+  get("quote-details").textContent = "Generate a preview to see the updated breakdown.";
+  message("");
+}
+
+async function refreshHistory() {
+  const history = get("history");
+  const quotes = await request("/api/quotes");
+  history.replaceChildren();
+  if (!quotes.length) {
+    const blank = document.createElement("p");
+    blank.textContent = "No quotes saved yet.";
+    history.append(blank);
+    return;
+  }
+  for (const quote of quotes) {
+    const button = document.createElement("button");
+    const name = document.createElement("span");
+    const total = document.createElement("span");
+    button.type = "button";
+    button.className = "secondary";
+    name.textContent = "#" + quote.id + " · " + quote.customer;
+    total.textContent = money.format(quote.total);
+    button.append(name, total);
+    button.addEventListener("click", () => {
+      canSave = false;
+      get("save").disabled = true;
+      showQuote(quote);
+      message("");
+    });
+    history.append(button);
+  }
+}
+
+async function submit(save) {
+  if (!form.reportValidity() || (save && !canSave)) return;
+  const input = formValues();
+  controls.disabled = true;
+  message(save ? "Saving…" : "Calculating…");
+  try {
+    const quote = await request(save ? "/api/quotes" : "/api/preview", input);
+    showQuote(quote);
+    canSave = !save;
+    message(save ? "Quote #" + quote.id + " saved." : "Preview is ready.");
+    if (save) {
+      try { await refreshHistory(); }
+      catch { message("Quote #" + quote.id + " saved. Reload to refresh history."); }
+    }
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    controls.disabled = false;
+    get("save").disabled = !canSave;
+  }
+}
+
+async function initialize() {
+  try {
+    catalog = await request("/api/options");
+    for (const [key, entry] of Object.entries(catalog.models)) {
+      model.add(new Option(entry.label, key));
+    }
+    capacityOptions();
+    capacity.value = "630";
+    get("stops").min = catalog.min_stops;
+    get("stops").max = catalog.max_stops;
+    for (const [key, entry] of Object.entries(catalog.options)) {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      label.className = "check";
+      checkbox.type = "checkbox";
+      checkbox.value = key;
+      checkbox.checked = key === "monitoring";
+      label.append(checkbox, entry.label + " · " + money.format(entry.price));
+      get("extras").append(label);
+    }
+    controls.disabled = false;
+    await submit(false);
+    await refreshHistory();
+  } catch (error) {
+    message(error.message, true);
+  }
+}
+model.addEventListener("change", capacityOptions);
+form.addEventListener("input", invalidatePreview);
+form.addEventListener("submit", (event) => { event.preventDefault(); submit(false); });
+get("save").addEventListener("click", () => submit(true));
+initialize();
+</script>
+</body>
+</html>
